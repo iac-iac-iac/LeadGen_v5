@@ -202,7 +202,9 @@ class ProcessingPage(ThreadCleanupMixin, QWidget):
         # QTextEdit для ввода менеджеров
         self._managers_input = QTextEdit()
         self._managers_input.setObjectName("managersInput")
-        self._managers_input.setPlaceholderText("Менеджер 1\nМенеджер 2...")
+        self._managers_input.setPlaceholderText(
+            "Необязательно: по одному менеджеру на строку"
+        )
         self._managers_input.setMaximumHeight(150)
         layout.addWidget(self._managers_input)
 
@@ -438,7 +440,7 @@ class ProcessingPage(ThreadCleanupMixin, QWidget):
         Обработка нажатия кнопки запуска обработки.
 
         Запускает обработку файлов в фоновом потоке:
-        - Проверка наличия файлов и менеджеров
+        - Проверка наличия файлов (менеджеры необязательны)
         - Запуск ProcessingThread с сервисом
         - Блокировка кнопки до завершения обработки
         """
@@ -448,11 +450,6 @@ class ProcessingPage(ThreadCleanupMixin, QWidget):
         # Проверка наличия файлов
         if not files:
             self._set_status("❌ Выберите файлы", is_error=True)
-            return
-
-        # Проверка наличия менеджеров
-        if not managers:
-            self._set_status("❌ Введите менеджеров", is_error=True)
             return
 
         # Блокировка кнопки обработки

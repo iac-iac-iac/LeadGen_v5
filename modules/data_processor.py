@@ -23,6 +23,11 @@ try:
 except ImportError:
     from phone_validator import clean_phone
 
+try:
+    from utils.address_cleaner import clean_address
+except ImportError:
+    from address_cleaner import clean_address
+
 
 class SecurityError(Exception):
     """Исключение безопасности."""
@@ -382,44 +387,128 @@ def _combine_phone_columns(df: pd.DataFrame) -> pd.Series:
     return phone_1 + "|" + phone_2
 
 
-def remove_duplicates(
-    df: pd.DataFrame, remove_duplicates_flag: bool = True
+def remove_duplicates_by_name_address(
+    df: pd.DataFrame,
+    name_column: str = "Название компании",
+    address_column: str = "Адрес",
 ) -> tuple[pd.DataFrame, int]:
     """
-    Удаляет дубликаты по номерам телефонов.
+    Удаляет дубликаты по комбинации названия компании и адреса.
+
+    Если название И адрес совпадают — запись считается дубликатом.
 
     Args:
-        df: DataFrame с данными
-        remove_duplicates_flag: Флаг удаления дубликатов
+        df: DataFrame с данными.
+        name_column: Название колонки с именем компании.
+        address_column: Название колонки с адресом.
 
     Returns:
-        Кортеж (DataFrame без дубликатов, количество удалённых дубликатов)
+        Кортеж (очищенный DataFrame, количество удалённых дубликатов).
+
+    Raises:
+        ValueError: Если требуемые колонки отсутствуют.
     """
-    if not remove_duplicates_flag:
+    if df.empty:
         return df, 0
+
+    # Проверяем наличие колонок
+    missing_cols = []
+    if name_column not in df.columns:
+        missing_cols.append(name_column)
+    if address_column not in df.columns:
+        missing_cols.append(address_column)
+
+    if missing_cols:
+        raise ValueError(f"Отсутствуют колонки: {', '.join(missing_cols)}")
 
     initial_count = len(df)
 
-    phones_combined = _combine_phone_columns(df)
-    duplicates_mask = phones_combined.duplicated()
-    duplicates_count = int(duplicates_mask.sum())
-    logger.info(f"Найдено дубликатов: {duplicates_count}")
+    # Создаём составной ключ для дедупликации
+    # Заменяем NaN на пустые строки для корректного сравнения
+    composite_key = (
+        df[name_column].fillna("").astype(str)
+        + "|||"
+        + df[address_column].fillna("").astype(str)
+    )
 
-    # Логируем топ дублирующихся телефонов
-    if duplicates_count > 0:
-        phone_counts = phones_combined.value_counts()
-        top_duplicates = phone_counts[phone_counts > 1].head(10)
-        for phone, count in top_duplicates.items():
-            logger.info(f"Дубликат телефона {phone}: {count} раз")
+    # Удаляем дубликаты, оставляем первое вхождение
+    df_cleaned = df[~composite_key.duplicated(keep="first")].copy()
 
-    # Удаляем дубликаты, оставляя первое вхождение
-    df = df.loc[~duplicates_mask].copy()
+    duplicates_removed = initial_count - len(df_cleaned)
 
-    duplicates_removed = initial_count - len(df)
+    if duplicates_removed > 0:
+        logger.info(
+            f"Удалено {duplicates_removed} дубликатов по названию+адресу "
+            f"(осталось {len(df_cleaned)} записей)"
+        )
 
-    logger.info(f"Удалено дубликатов: {duplicates_removed}, осталось лидов: {len(df)}")
+    return df_cleaned, duplicates_removed
 
-    return df, duplicates_removed
+
+def remove_duplicates(
+    df: pd.DataFrame,
+    remove_duplicates_flag: bool = True,
+    remove_by_phone: bool = True,
+    remove_by_name_address: bool = True,
+) -> tuple[pd.DataFrame, dict[str, int]]:
+    """
+    Удаляет дубликаты из DataFrame.
+
+    Поддерживает два типа дедупликации:
+    - По номерам телефонов (remove_by_phone)
+    - По комбинации названия и адреса (remove_by_name_address)
+
+    Args:
+        df: DataFrame с данными.
+        remove_duplicates_flag: Флаг удаления дубликатов (общий).
+        remove_by_phone: Удалять дубликаты по телефонам.
+        remove_by_name_address: Удалять дубликаты по названию+адресу.
+
+    Returns:
+        Кортеж (очищенный DataFrame, словарь статистики).
+    """
+    if not remove_duplicates_flag or df.empty:
+        return df, {"by_phone": 0, "by_name_address": 0, "total": 0}
+
+    stats = {"by_phone": 0, "by_name_address": 0, "total": 0}
+    df_result = df.copy()
+
+    # Дедупликация по телефонам
+    if remove_by_phone:
+        initial_count = len(df_result)
+        phones_combined = _combine_phone_columns(df_result)
+        duplicates_mask = phones_combined.duplicated()
+        duplicates_count = int(duplicates_mask.sum())
+
+        if duplicates_count > 0:
+            # Логируем топ дублирующихся телефонов
+            phone_counts = phones_combined.value_counts()
+            top_duplicates = phone_counts[phone_counts > 1].head(10)
+            for phone, count in top_duplicates.items():
+                logger.info(f"Дубликат телефона {phone}: {count} раз")
+
+        df_result = df_result.loc[~duplicates_mask].copy()
+        stats["by_phone"] = initial_count - len(df_result)
+        logger.info(f"Удалено дубликатов по телефонам: {stats['by_phone']}")
+
+    # Дедупликация по названию+адресу
+    if remove_by_name_address:
+        try:
+            df_result, name_address_dups = remove_duplicates_by_name_address(df_result)
+            stats["by_name_address"] = name_address_dups
+        except ValueError as e:
+            logger.warning(f"Пропущена дедупликация по названию+адресу: {e}")
+
+    stats["total"] = stats["by_phone"] + stats["by_name_address"]
+
+    if stats["total"] > 0:
+        logger.info(
+            f"Всего удалено дубликатов: {stats['total']} "
+            f"(телефоны: {stats['by_phone']}, "
+            f"название+адрес: {stats['by_name_address']})"
+        )
+
+    return df_result, stats
 
 
 def assign_managers(df: pd.DataFrame, managers: list[str]) -> pd.DataFrame:
@@ -470,6 +559,7 @@ def merge_files(
         "total_rows": 0,
         "duplicates_removed": 0,
         "rows_without_phones": 0,
+        "rows_removed_no_allowed_location": 0,
     }
 
     # Обрабатываем каждый файл
@@ -498,16 +588,42 @@ def merge_files(
 
     # Удаляем дубликаты (с учётом настройки)
     remove_duplicates_flag = processing_settings.get("remove_duplicates", True)
-    merged, duplicates_removed = remove_duplicates(merged, remove_duplicates_flag)
-    stats["duplicates_removed"] = duplicates_removed
+    merged, dup_stats = remove_duplicates(
+        merged,
+        remove_duplicates_flag=remove_duplicates_flag,
+        remove_by_phone=True,
+        remove_by_name_address=True,
+    )
+    stats["duplicates_removed"] = dup_stats["total"]
+    stats["duplicates_by_phone"] = dup_stats["by_phone"]
+    stats["duplicates_by_name_address"] = dup_stats["by_name_address"]
 
-    logger.info(f"Удалено дубликатов: {duplicates_removed}")
+    logger.info(
+        f"Удалено дубликатов: {dup_stats['total']} "
+        f"(телефоны: {dup_stats['by_phone']}, "
+        f"название+адрес: {dup_stats['by_name_address']})"
+    )
 
     # Распределяем по менеджерам
     merged = assign_managers(merged, managers)
 
     # Формируем итоговые колонки
     merged = prepare_output_columns(merged)
+
+    # Удаляем строки без допустимой локации в адресе (после whitelist)
+    if not merged.empty and "Адрес" in merged.columns:
+        before_loc = len(merged)
+        addr = merged["Адрес"]
+        keep_mask = addr.notna() & (addr.astype(str).str.strip() != "")
+        removed = int((~keep_mask).sum())
+        if removed:
+            merged = merged.loc[keep_mask].reset_index(drop=True)
+            stats["rows_removed_no_allowed_location"] = removed
+            logger.info(
+                "Удалено строк без локации из whitelist: %s (было %s)",
+                removed,
+                before_loc,
+            )
 
     logger.info(f"Итого лидов: {len(merged)}")
 
@@ -524,6 +640,10 @@ def prepare_output_columns(df: pd.DataFrame) -> pd.DataFrame:
     Returns:
         DataFrame с колонками для экспорта
     """
+    # Обработка пустого DataFrame
+    if df.empty:
+        return pd.DataFrame(columns=OUTPUT_COLUMNS)
+
     result = pd.DataFrame()
 
     # Название лида = [Category 0] - [Название] (векторизованная версия)
@@ -541,8 +661,13 @@ def prepare_output_columns(df: pd.DataFrame) -> pd.DataFrame:
     result["Рабочий телефон"] = df.get("phone_1", "")
     result["Мобильный телефон"] = df.get("phone_2", "")
 
-    # Адрес
-    result["Адрес"] = df.get("Адрес", "")
+    # Адрес: только локации из whitelist (см. utils.address_cleaner)
+    raw_address = df.get("Адрес", pd.Series(""))
+    if isinstance(raw_address, pd.Series):
+        result["Адрес"] = raw_address.apply(clean_address)
+    else:
+        result["Адрес"] = clean_address(raw_address)
+    logger.info("Адреса отфильтрованы по whitelist локаций")
 
     # Сайт (без UTM-меток)
     result["Корпоративный сайт"] = df.get("companyUrl", "")

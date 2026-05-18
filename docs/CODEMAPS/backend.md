@@ -194,6 +194,8 @@ df = remove_duplicates(df, remove_duplicates_flag=True)
 df = assign_managers(df, ["Менеджер 1", "Менеджер 2"])
 ```
 
+**Адрес и дедупликация:** итоговая колонка «Адрес» формируется в `prepare_output_columns()` через `utils.address_cleaner.clean_address()` — белый список локаций, плюс распознанные части улицы/дома. В `merge_files()` после этого удаляются строки без ни одной локации из списка (статистика: `rows_removed_no_allowed_location`). Дубликаты дополнительно снимаются по паре «название компании + адрес» (`remove_duplicates_by_name_address`).
+
 ---
 
 ## Маппинг Битрикс24

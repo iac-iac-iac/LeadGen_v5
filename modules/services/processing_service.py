@@ -77,10 +77,7 @@ class ProcessingService:
         """
         # Валидация входных данных
         self._validate_files(file_paths)
-        
-        if not managers:
-            raise ValueError("Список менеджеров не может быть пустым")
-        
+
         # Замер времени
         start_time = time.time()
         

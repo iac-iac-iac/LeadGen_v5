@@ -249,20 +249,21 @@ class TestRemoveDuplicates(unittest.TestCase):
             'phone_1': ['79991234567', '79991234567', '79991234568'],
             'phone_2': ['', '', ''],
         })
-        
-        result, duplicates_removed = remove_duplicates(df, remove_duplicates_flag=True)
-        
+
+        result, stats = remove_duplicates(df, remove_duplicates_flag=True)
+
         self.assertEqual(len(result), 2)
-        self.assertEqual(duplicates_removed, 1)
+        self.assertEqual(stats['total'], 1)
+        self.assertEqual(stats['by_phone'], 1)
 
     def test_remove_duplicates_empty(self):
         """Тестирует пустой DataFrame."""
         df = pd.DataFrame()
-        
-        result, duplicates_removed = remove_duplicates(df, remove_duplicates_flag=True)
-        
+
+        result, stats = remove_duplicates(df, remove_duplicates_flag=True)
+
         self.assertTrue(result.empty)
-        self.assertEqual(duplicates_removed, 0)
+        self.assertEqual(stats['total'], 0)
 
     def test_remove_duplicates_disabled(self):
         """Тестирует отключенное удаление дубликатов."""
@@ -270,11 +271,11 @@ class TestRemoveDuplicates(unittest.TestCase):
             'phone_1': ['79991234567', '79991234567'],
             'phone_2': ['', ''],
         })
-        
-        result, duplicates_removed = remove_duplicates(df, remove_duplicates_flag=False)
-        
+
+        result, stats = remove_duplicates(df, remove_duplicates_flag=False)
+
         self.assertEqual(len(result), 2)  # Дубликаты сохранены
-        self.assertEqual(duplicates_removed, 0)
+        self.assertEqual(stats['total'], 0)
 
     def test_remove_duplicates_no_duplicates(self):
         """Тестирует DataFrame без дубликатов."""
@@ -282,11 +283,11 @@ class TestRemoveDuplicates(unittest.TestCase):
             'phone_1': ['79991234567', '79991234568', '79991234569'],
             'phone_2': ['', '', ''],
         })
-        
-        result, duplicates_removed = remove_duplicates(df, remove_duplicates_flag=True)
-        
+
+        result, stats = remove_duplicates(df, remove_duplicates_flag=True)
+
         self.assertEqual(len(result), 3)
-        self.assertEqual(duplicates_removed, 0)
+        self.assertEqual(stats['total'], 0)
 
     def test_remove_duplicates_with_both_phones(self):
         """Тестирует удаление дубликатов с обоими телефонами."""
@@ -294,11 +295,12 @@ class TestRemoveDuplicates(unittest.TestCase):
             'phone_1': ['79991234567', '79991234567', '79991234568'],
             'phone_2': ['89997654321', '89997654321', '89997654322'],
         })
-        
-        result, duplicates_removed = remove_duplicates(df, remove_duplicates_flag=True)
-        
+
+        result, stats = remove_duplicates(df, remove_duplicates_flag=True)
+
         self.assertEqual(len(result), 2)
-        self.assertEqual(duplicates_removed, 1)
+        self.assertEqual(stats['total'], 1)
+        self.assertEqual(stats['by_phone'], 1)
 
 
 class TestAssignManagers(unittest.TestCase):
@@ -368,21 +370,21 @@ class TestMergeFiles(unittest.TestCase):
         self.file1 = self.test_dir / 'merge1.json'
         with open(self.file1, 'w', encoding='utf-8') as f:
             json.dump([
-                {'Название': 'Test1', 'phone_1': '79991112233', 'phone_2': '', 'Адрес': '', 'Category 0': ''},
+                {'Название': 'Test1', 'phone_1': '79991112233', 'phone_2': '', 'Адрес': 'г. Москва, ул. Ленина', 'Category 0': ''},
             ], f)
 
         # Второй файл с валидным телефоном
         self.file2 = self.test_dir / 'merge2.json'
         with open(self.file2, 'w', encoding='utf-8') as f:
             json.dump([
-                {'Название': 'Test2', 'phone_1': '79994445566', 'phone_2': '', 'Адрес': '', 'Category 0': ''},
+                {'Название': 'Test2', 'phone_1': '79994445566', 'phone_2': '', 'Адрес': 'Казань', 'Category 0': ''},
             ], f)
 
         # Файл с дубликатом (такой же телефон как file1)
         self.file_dup = self.test_dir / 'merge_dup.json'
         with open(self.file_dup, 'w', encoding='utf-8') as f:
             json.dump([
-                {'Название': 'Test1 Dup', 'phone_1': '79991112233', 'phone_2': '', 'Адрес': '', 'Category 0': ''},
+                {'Название': 'Test1 Dup', 'phone_1': '79991112233', 'phone_2': '', 'Адрес': 'Москва', 'Category 0': ''},
             ], f)
 
     def tearDown(self):
@@ -435,6 +437,27 @@ class TestMergeFiles(unittest.TestCase):
         self.assertEqual(len(df), 1)
         self.assertEqual(df.iloc[0]['Ответственный'], 'Не назначен')
 
+    def test_merge_files_removes_rows_without_allowed_location(self):
+        """Строки без локации из whitelist удаляются после prepare_output."""
+        bad = self.test_dir / 'merge_bad_addr.json'
+        try:
+            with open(bad, 'w', encoding='utf-8') as f:
+                json.dump([
+                    {
+                        'Название': 'NoCity',
+                        'phone_1': '79990001122',
+                        'phone_2': '',
+                        'Адрес': 'Тверская область, г. Тверь',
+                        'Category 0': '',
+                    },
+                ], f)
+            df, stats = merge_files([str(bad)], ['Manager 1'], {})
+            self.assertTrue(df.empty)
+            self.assertEqual(stats.get('rows_removed_no_allowed_location'), 1)
+        finally:
+            if bad.exists():
+                bad.unlink()
+
 
 class TestPrepareOutputColumns(unittest.TestCase):
     """Тесты функции подготовки итоговых колонок."""
@@ -471,6 +494,7 @@ class TestPrepareOutputColumns(unittest.TestCase):
         
         self.assertEqual(list(result.columns), expected_columns)
         self.assertEqual(result.iloc[0]['Название лида'], 'Категория - Компания')
+        self.assertEqual(result.iloc[0]['Адрес'], 'Москва')
 
     def test_prepare_output_columns_empty(self):
         """Тестирует пустой DataFrame."""

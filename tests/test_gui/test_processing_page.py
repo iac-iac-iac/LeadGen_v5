@@ -193,20 +193,23 @@ class TestProcessingPageErrors:
         assert "❌ Выберите файлы" in page._status_label.text()
 
     def test_process_without_managers(self, page: ProcessingPage, qtbot: QtBot, tmp_path: Path) -> None:
-        """Тестирует обработку без менеджеров."""
-        # Создаём тестовый файл
+        """Обработка без менеджеров: поток запускается с пустым списком."""
         test_file = tmp_path / "test.json"
         test_file.write_text('{"test": "data"}')
 
-        # Добавляем файл в список
         page._file_list.add_files([str(test_file)])
 
-        # Нажимаем кнопку обработки
-        page._on_process_clicked()
+        with patch("gui.pages.processing_page.ProcessingThread") as MockThread:
+            mock_thread = MagicMock()
+            MockThread.return_value = mock_thread
 
-        # Проверяем статус
-        qtbot.wait(100)
-        assert "❌ Введите менеджеров" in page._status_label.text()
+            page._on_process_clicked()
+
+            qtbot.wait(100)
+            MockThread.assert_called_once()
+            assert MockThread.call_args.kwargs.get("managers") == []
+            mock_thread.start.assert_called_once()
+            assert not page._process_button.isEnabled()
 
     def test_process_without_files_and_managers(self, page: ProcessingPage, qtbot: QtBot) -> None:
         """Тестирует обработку без файлов и менеджеров."""

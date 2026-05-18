@@ -67,18 +67,26 @@ class TestProcessingService(unittest.TestCase):
             self.service._validate_files(["nonexistent_file.json"])
     
     def test_process_files_empty_managers(self):
-        """Тест обработки с пустым списком менеджеров."""
-        # Создаём временный файл для прохождения валидации
+        """Обработка с пустым списком менеджеров — допустимо (Не назначен в данных)."""
         test_file = Path(__file__).parent / "test_file.json"
         test_file.write_text('{"test": "data"}')
         
         try:
-            with self.assertRaises(ValueError) as context:
-                self.service.process_files([str(test_file)], [])
-            
-            self.assertIn("менеджеров не может быть пустым", str(context.exception))
+            with patch('modules.services.processing_service.merge_files') as mock_merge, patch(
+                'modules.services.processing_service.map_to_bitrix'
+            ) as mock_map:
+                mock_df = MagicMock(spec=pd.DataFrame)
+                mock_df.empty = False
+                mock_merge.return_value = (mock_df, {"total_rows": 1, "duplicates_removed": 0})
+                mock_map.return_value = mock_df
+                
+                df_result, stats = self.service.process_files([str(test_file)], [])
+                
+                self.assertIs(df_result, mock_df)
+                mock_merge.assert_called_once()
+                call_args = mock_merge.call_args
+                self.assertEqual(call_args[0][1], [])
         finally:
-            # Удаляем временный файл
             test_file.unlink()
     
     @patch('modules.services.processing_service.merge_files')
